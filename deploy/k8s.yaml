@@ -1,0 +1,85 @@
+# leadguard on k3s, reached only through the cluster's Cloudflare tunnel.
+# Create the key first: kubectl -n leadguard create secret generic leadguard-api-key --from-literal=key="$(openssl rand -hex 32)"
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: leadguard
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: leadguard
+  namespace: leadguard
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: leadguard
+  template:
+    metadata:
+      labels:
+        app: leadguard
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: leadguard
+          image: ghcr.io/khuongntrd/leadguard:0.1.1
+          ports:
+            - containerPort: 8000
+          env:
+            - { name: THREADS, value: "4" }
+            - { name: PARALLEL, value: "2" }
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef: { name: leadguard-api-key, key: key }
+          resources:
+            requests: { cpu: "1", memory: 1Gi }
+            limits: { memory: 2Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+          startupProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /live, port: 8000 }
+            periodSeconds: 30
+            timeoutSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: leadguard
+  namespace: leadguard
+spec:
+  selector:
+    app: leadguard
+  ports:
+    - port: 8000
+      targetPort: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tunnel-only
+  namespace: leadguard
+spec:
+  podSelector:
+    matchLabels:
+      app: leadguard
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tunnel
+          podSelector:
+            matchLabels:
+              pod: cloudflared
+      ports:
+        - { port: 8000, protocol: TCP }
