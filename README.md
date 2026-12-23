@@ -53,9 +53,16 @@ curl -s localhost:8000/leads/classify -H 'content-type: application/json' -d '{
 ```
 
 The body is exactly `{label, confidence, reason}`. Diagnostics go in headers:
-`X-Truncated`, `X-Message-Tokens`, `X-Latency-Ms`. Errors: 422 bad input, 503 model down,
+`X-Truncated`, `X-Message-Tokens`, `X-Latency-Ms`. Errors: 401 bad key, 422 bad input, 503 model down,
 502 bad model output. Env vars: `THREADS` (4), `PARALLEL` (2 slots), `CTX` (4096 total,
 2048 per slot). amd64 needs AVX2, arm64 needs dotprod.
+
+**API key:** set `API_KEY` and `/leads/classify` answers 401 unless the request carries the same
+value in `X-Api-Key`. Unset means open. `/health` and `/live` never need the key.
+
+```bash
+docker run -d -p 8000:8000 -e API_KEY="$(openssl rand -hex 32)" leadguard
+```
 
 **Health:** `GET /health` → `{"status","api","llama_server"}`, 200 only when both are up.
 `GET /live` checks the API process only. The entrypoint runs a watchdog: if either process
